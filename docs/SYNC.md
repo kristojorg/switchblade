@@ -133,7 +133,7 @@ directory — and all of it is off-limits:
 | `chat-gen.txt` | Local Chat session generation counter |
 | `rollout-seed` | Per-install `0..99` auto-update rollout bucket |
 | `timers.tsv` | Live countdown state, including what each timer was for |
-| `plugin-<slug>.secrets` | Scoped secret store for `schema = 2` WebAssembly plugins (atomic `0600` file, not yet in the OS keychain) |
+| `plugin-<slug>.secrets` | Scoped secret store for `schema = 2` WebAssembly plugins (atomic `0600` file on Linux and Windows; macOS uses the login Keychain) |
 | `plugin-<slug>.kv` | Per-plugin key-value store for `schema = 2` WebAssembly plugins |
 | `plugin-<slug>.log` | Per-plugin runtime logs for `schema = 2` WebAssembly plugins |
 | `catalog.tsv` | Machine-local app scan cache with absolute app paths |

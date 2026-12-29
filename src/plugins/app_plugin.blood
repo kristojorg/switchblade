@@ -142,10 +142,14 @@ priv fn app_plugin_suspend(mut st: LauncherState, host: HostHandle, now_ns: u64)
             if st.live.plugin.slug.len() > 0 {
                 let slug = st.live.plugin.slug.clone()
                 let instance_id = st.live.plugin.instance_id
+                if outcome.effects.contains(.SecretsDirty) && !plugin_persist_kv(mut st, slug, instance_id, inst, true) {
+                    inst.close()
+                    app_plugin_record_trap(mut st, host, plugin_secrets_trap(), now_ns)
+                    return ()
+                }
                 for eff in outcome.effects {
                     match eff {
-                        .StoreDirty => plugin_persist_kv(mut st, slug, instance_id, inst, false)
-                        .SecretsDirty => plugin_persist_kv(mut st, slug, instance_id, inst, true)
+                        .StoreDirty => { let _ = plugin_persist_kv(mut st, slug, instance_id, inst, false) }
                         _ => ()
                     }
                 }
@@ -252,7 +256,7 @@ priv fn app_plugin_spawn_bytes(
     let no_view = meta.no_view
     let grants = meta.grants.clone()
     let kv = if grants.store { plugin_load_kv(plugin_kv_path(st.home, meta.slug)) } else { plugin.host.PluginKv.new() }
-    let secrets = if grants.secrets { plugin_load_kv(plugin_secrets_path(st.home, meta.slug)) } else { plugin.host.PluginKv.new() }
+    let secrets = if grants.secrets { plugin_load_secrets(plugin_secrets_path(st.home, meta.slug)) } else { plugin.host.PluginKv.new() }
     let sel: Option<str> = if grants.selection {
         let s = app_script_selection(st)
         if s.len() > 0 { .Some(s) } else { .None }
@@ -344,6 +348,12 @@ priv fn app_plugin_apply_outcome(
     now_ns: u64,
     depth: u32,
 ) needs { AppServices, std.sys.Clock } {
+    // Before anything else this turn did, so the plugin cannot copy, close or say "Saved" first.
+    // Reload rereads what is stored.
+    if outcome.effects.contains(.SecretsDirty) && !app_plugin_persist_store(mut st, true) {
+        app_plugin_record_trap(mut st, host, plugin_secrets_trap(), now_ns)
+        return ()
+    }
     let follow_ups: Vec<plugin.Event> = []
     for eff in outcome.effects {
         match eff {
@@ -407,8 +417,8 @@ priv fn app_plugin_apply_outcome(
             .ClosePanel => {
                 if st.visible { app_hide(mut st, host) }
             }
-            .StoreDirty => app_plugin_persist_store(mut st, false)
-            .SecretsDirty => app_plugin_persist_store(mut st, true)
+            .StoreDirty => { let _ = app_plugin_persist_store(mut st, false) }
+            .SecretsDirty => ()
             .YieldRequested => st.live.plugin.yield_pending = true
         }
     }
@@ -689,14 +699,15 @@ priv fn app_plugin_dispatch_action(
             let kv_p = plugin_kv_path(st.home, slug)
             let sec_p = plugin_secrets_path(st.home, slug)
             if kv_p.len() > 0 { Store.unlink(kv_p) }
-            if sec_p.len() > 0 { Store.unlink(sec_p) }
+            let secrets_gone = Store.delete_secret(sec_p)
             plugin_sync_live_kv(mut st, slug, 0, plugin.host.PluginKv.new(), false)
-            plugin_sync_live_kv(mut st, slug, 0, plugin.host.PluginKv.new(), true)
+            if secrets_gone { plugin_sync_live_kv(mut st, slug, 0, plugin.host.PluginKv.new(), true) }
             if st.live.plugin.wasm_path.len() > 0 {
                 app_plugin_reload(mut st, mut vs, host, now_ns)
             } else {
                 app_set_toast(mut st, "Plugin data cleared", now_ns)
             }
+            if !secrets_gone { app_set_toast(mut st, "Could not delete the plugin's secrets", now_ns) }
         }
         _ => ()
     }

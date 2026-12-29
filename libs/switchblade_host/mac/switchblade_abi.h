@@ -324,6 +324,16 @@ uint64_t switchblade_mac_media_command(uint64_t host, uint64_t cmd);
 // Filesystem, timezone, Quick Look, color picker.
 uint64_t switchblade_mac_write_private_file(const uint8_t *path, uint64_t path_len, const uint8_t *data, uint64_t data_len);
 uint64_t switchblade_mac_unlink_file(const uint8_t *path, uint64_t path_len);
+
+// Plugin secrets in the OS secret store. Read returns the value's length, which exceeds `cap` when nothing
+// was copied; write and delete return 0. A failure is one of these, negated.
+#define SWITCHBLADE_SECRET_MISSING 1
+#define SWITCHBLADE_SECRET_FAILED 2
+#define SWITCHBLADE_SECRET_UNSUPPORTED 3
+int64_t switchblade_mac_secret_read(const uint8_t *key, uint64_t key_len, uint8_t *buf, uint64_t cap);
+int64_t switchblade_mac_secret_write(const uint8_t *key, uint64_t key_len, const uint8_t *data, uint64_t data_len);
+int64_t switchblade_mac_secret_delete(const uint8_t *key, uint64_t key_len);
+
 int64_t  switchblade_mac_tz_offset_s(void);
 uint64_t switchblade_mac_quicklook(uint64_t host, const uint8_t *path, uint64_t path_len);
 uint64_t switchblade_mac_pick_color(uint64_t host);
