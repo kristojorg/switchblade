@@ -54,6 +54,12 @@ pub const MENU_PASTE_PARTIAL: i32 = 413
 /// Shared async HTTP queue ready wakeup (`SWITCHBLADE_MENU_HTTP_READY`).
 pub const MENU_HTTP_READY: i32 = 414
 
+/// Failures of the `DesktopHost.secret_*` calls, which return them negated (`SWITCHBLADE_SECRET_*` in `mac/switchblade_abi.h`).
+/// `SECRET_UNSUPPORTED` means this platform has no secret store wired up yet.
+pub const SECRET_MISSING: i64 = 1
+pub const SECRET_FAILED: i64 = 2
+pub const SECRET_UNSUPPORTED: i64 = 3
+
 /// Flags bitmask for `DesktopHost.http_send` (`SWITCHBLADE_HTTP_*` in `mac/switchblade_abi.h`).
 pub const HTTP_NO_REDIRECT: u64 = 1
 pub const HTTP_STREAM: u64 = 2
@@ -208,6 +214,11 @@ pub extern service DesktopHost {
 
     fn write_private_file(path: [u8], data: [u8]) -> u64 = "switchblade_mac_write_private_file"
     fn unlink_file(path: [u8]) -> u64 = "switchblade_mac_unlink_file"
+    /// The secret's length (nothing is copied when it exceeds `buf`), or a negated `SECRET_*` code.
+    fn secret_read(key: [u8], mut buf: [u8]) -> i64 = "switchblade_mac_secret_read"
+    /// 0, or a negated `SECRET_*` code.
+    fn secret_write(key: [u8], data: [u8]) -> i64 = "switchblade_mac_secret_write"
+    fn secret_delete(key: [u8]) -> i64 = "switchblade_mac_secret_delete"
     fn tz_offset_s() -> i64 = "switchblade_mac_tz_offset_s"
     fn quicklook(host: u64, path: [u8]) -> u64 = "switchblade_mac_quicklook"
     fn pick_color(host: u64) -> u64 = "switchblade_mac_pick_color"

@@ -31,6 +31,7 @@ Package {
                 "mac/emoji_semantic_mac.m",
                 "mac/audio_mac.m",
                 "mac/scripts_mac.m",
+                "mac/secrets_mac.m",
                 "mac/ext_mac.m",
                 "mac/update_mac.m",
                 "mac/ctl_mac.m",

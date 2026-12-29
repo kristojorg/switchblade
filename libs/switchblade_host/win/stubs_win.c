@@ -63,3 +63,12 @@ uint64_t switchblade_mac_storage_trash(uint64_t host, const uint8_t *bytes, uint
     (void)host; (void)bytes; (void)len;
     return 0u;
 }
+
+// No secret store yet: callers keep the private file.
+int64_t switchblade_mac_secret_read(const uint8_t *key, uint64_t key_len, uint8_t *buf, uint64_t cap) {
+    (void)key; (void)key_len; (void)buf; (void)cap; return -3;
+}
+int64_t switchblade_mac_secret_write(const uint8_t *key, uint64_t key_len, const uint8_t *data, uint64_t data_len) {
+    (void)key; (void)key_len; (void)data; (void)data_len; return -3;
+}
+int64_t switchblade_mac_secret_delete(const uint8_t *key, uint64_t key_len) { (void)key; (void)key_len; return -3; }

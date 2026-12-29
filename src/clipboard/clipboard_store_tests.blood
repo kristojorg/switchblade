@@ -287,6 +287,22 @@ priv layer ClipStoreSpy: Store needs { ClipStoreSpyCtl } {
     fn read_private_checked(path: str) -> ConfigRead { let _ = path; ConfigRead.Missing }
     fn write_private(path: str, text: str) -> bool { let _ = text; ClipStoreSpyCtl.record_write(path) }
     fn unlink(path: str) { ClipStoreSpyCtl.record_unlink(path) }
+
+    fn read_secret(path: str) -> ConfigRead {
+        let _ = path
+        ConfigRead.Missing
+    }
+
+    fn write_secret(path: str, text: str) -> bool {
+        let _ = path
+        let _ = text
+        true
+    }
+
+    fn delete_secret(path: str) -> bool {
+        let _ = path
+        true
+    }
 }
 
 priv fn clip_save_test_select(mut st: LauncherState, target: ClipId) {

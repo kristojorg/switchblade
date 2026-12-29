@@ -52,7 +52,7 @@ priv fn plugin_root_spawn(
     let bytes = Extensions.read_wasm(wasm_path)
     if bytes.len() == 0 { return .None }
     let kv = if grants.store { plugin_load_kv(plugin_kv_path(st.home, slug)) } else { plugin.host.PluginKv.new() }
-    let secrets = if grants.secrets { plugin_load_kv(plugin_secrets_path(st.home, slug)) } else { plugin.host.PluginKv.new() }
+    let secrets = if grants.secrets { plugin_load_secrets(plugin_secrets_path(st.home, slug)) } else { plugin.host.PluginKv.new() }
     let turn = plugin_root_make_turn(st, host, grants, now_ns)
     let init_ctx = plugin.InitContext {
         trigger: trigger.clone(),
@@ -93,6 +93,10 @@ priv fn plugin_root_drain_outcome(
     now_ns: u64,
     depth: u32,
 ) -> (bool, bool) needs { AppServices, std.sys.Clock } {
+    if outcome.effects.contains(.SecretsDirty) && !plugin_persist_kv(mut st, ctx.slug, ctx.instance_id, inst, true) {
+        plugin_root_toast(mut st, host, ctx.title, ctx.slug, PLUGIN_SECRETS_UNSAVED, now_ns)
+        return (false, false)
+    }
     let follow_ups: Vec<plugin.Event> = []
     let want_hide = false
     for eff in outcome.effects {
@@ -157,8 +161,8 @@ priv fn plugin_root_drain_outcome(
             .ClosePanel => {
                 if st.visible { want_hide = true }
             }
-            .StoreDirty => plugin_persist_kv(mut st, ctx.slug, ctx.instance_id, inst, false)
-            .SecretsDirty => plugin_persist_kv(mut st, ctx.slug, ctx.instance_id, inst, true)
+            .StoreDirty => { let _ = plugin_persist_kv(mut st, ctx.slug, ctx.instance_id, inst, false) }
+            .SecretsDirty => ()
             .YieldRequested => ()
         }
     }

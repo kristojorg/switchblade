@@ -565,16 +565,19 @@ priv fn ext_cli_remove(sub_args: Vec<str>, home: str) -> u8 needs { AppServices,
             return 1
         }
     }
+    // First, because a second try needs the extension to still be installed.
+    if purge && !Store.delete_secret(plugin_secrets_path(home, slug)) {
+        let _ = std.os.eprint("error: could not delete the secrets of '$slug', so nothing was removed\n") ?? ()
+        return 1
+    }
     if !(try std.sys.Fs.remove_tree(dest)).is_ok() {
         let _ = std.os.eprint("error: failed to remove '$dest'\n") ?? ()
         return 1
     }
     if purge {
         let kv_path = plugin_kv_path(home, slug)
-        let secrets_path = plugin_secrets_path(home, slug)
         let log_path = plugin_log_path(home, slug)
         if kv_path.len() > 0 { Store.unlink(kv_path) }
-        if secrets_path.len() > 0 { Store.unlink(secrets_path) }
         if log_path.len() > 0 { Store.unlink(log_path) }
         let _ = std.os.print("Removed $slug (and purged plugin data)\n") ?? ()
     } else {

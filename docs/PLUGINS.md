@@ -158,8 +158,8 @@ refresh_s = 300             # seconds between refreshes, minimum 60 (default 300
 
 - Custom `Decl` UI views, host-brokered OAuth, file/folder handles, alarms/schedules, and `ClipWrite`
   auto-clear TTL are planned follow-ups.
-- Plugin secrets are stored in atomic `0600` files inside Switchblade's data directory
-  (not yet the OS keychain).
+- Plugin secrets are in the login Keychain on macOS. Linux and Windows still keep them in atomic
+  `0600` files inside Switchblade's data directory.
 - `libs/bwasm` executes on the launcher's main loop bounded by fuel; moving execution to a dedicated
   background worker thread and fuzzing `libs/bwasm` are planned before loading untrusted third-party
   plugins.

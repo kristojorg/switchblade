@@ -162,3 +162,106 @@ test "plugin_persist_kv keeps concurrent widget, inline, and view instances of t
         }
     }
 }
+@target(os: "macos")
+test "a secret moves from the private file to the Keychain once, and is updated and deleted there" {
+    provide { std.sys.Host, AppTest } {
+        provide { switchblade_host.DesktopHost, Store.Live } {
+            let tmp = "${std.sys.temp_dir()}/sb-pst-secret-${std.sys.Process.pid()}"
+            let _ = std.sys.Fs.remove_tree(tmp) ?? ()
+            defer { let _ = std.sys.Fs.remove_tree(tmp) ?? () }
+            std.sys.Fs.make_dir_all("$tmp/share")?
+            let path = plugin_secrets_path(resolve_store_home("/Users/demo", tmp), "vault")
+            defer { let _ = Store.delete_secret(path) }
+
+            assert Store.read_secret(path) == ConfigRead.Missing
+            assert Store.write_private(path, "from the file")
+            assert Store.read_secret(path) == ConfigRead.Text { text: "from the file" }
+            assert !std.sys.Fs.exists(path)?
+            assert Store.read_secret(path) == ConfigRead.Text { text: "from the file" }
+
+            let long = "x"
+            for _ in 0..17 { long.push(long.clone()) }
+            assert Store.write_secret(path, long)
+            assert Store.read_secret(path) == ConfigRead.Text { text: long.clone() }
+            assert !std.sys.Fs.exists(path)?
+
+            // A move cut short leaves both copies: the next read finishes it. An older version's own
+            // file does not replace what is in the Keychain, and is not thrown away.
+            assert Store.write_private(path, long)
+            assert Store.read_secret(path) == ConfigRead.Text { text: long.clone() }
+            assert !std.sys.Fs.exists(path)?
+            assert Store.write_private(path, "from an older version")
+            assert Store.read_secret(path) == ConfigRead.Text { text: long.clone() }
+            assert std.sys.Fs.exists(path)?
+
+            assert Store.delete_secret(path)
+            assert !std.sys.Fs.exists(path)?
+            assert Store.read_secret(path) == ConfigRead.Missing
+            assert Store.delete_secret(path)
+        }
+    }
+}
+
+/// A `Store` whose secret store refuses every write, like a locked Keychain.
+priv layer StoreSecretsRefused: Store {
+    fn write_config(home: str, name: str, text: str) -> bool { let _ = home; let _ = name; let _ = text; true }
+    fn read_private(path: str) -> str { let _ = path; "" }
+    fn read_private_checked(path: str) -> ConfigRead { let _ = path; ConfigRead.Missing }
+    fn write_private(path: str, text: str) -> bool { let _ = path; let _ = text; false }
+    fn unlink(path: str) { let _ = path }
+    fn read_secret(path: str) -> ConfigRead { let _ = path; ConfigRead.Missing }
+    fn write_secret(path: str, text: str) -> bool { let _ = path; let _ = text; false }
+    fn delete_secret(path: str) -> bool { let _ = path; false }
+}
+
+test "a refused secret save stops the plugin before it can report success" {
+    provide { std.sys.Host, AppTest } {
+        provide { StoreSecretsRefused } {
+            let host = HostHandle { raw: 0 }
+            let st = test_launcher(ViewMode.Plugin, false)
+            st.home = resolve_store_home("/Users/demo", "/tmp/sb-pst-refused")
+            st.live.plugin.slug = "vault"
+            st.live.plugin.instance_id = plugin_alloc_instance_id(mut st.live.plugin_root)
+            st.live.plugin.inst = pst_spawn_noop("vault", plugin.host.PluginKv.new(), plugin.host.PluginKv.new())
+
+            // Whatever order the plugin asked in, nothing it did this turn happens.
+            let effects: Vec<plugin.host.Effect> = [.Toast { message: "Saved" }, .StoreDirty, .SecretsDirty, .SecretsDirty, .ClosePanel]
+            app_plugin_apply_outcome(mut st, host, plugin.host.TurnOutcome { dirty: true, effects, pending_events: [] }, 1_000, 0)
+            assert st.live.plugin.inst is .None
+            assert st.live.plugin.last_trap is .Some(trap) && trap.reason == PLUGIN_SECRETS_UNSAVED
+            assert !st.overlay.toast.contains("Saved")
+
+            // Inline results and widgets: the caller closes the instance.
+            let .Some(inst) = pst_spawn_noop("vault", plugin.host.PluginKv.new(), plugin.host.PluginKv.new()) else { assert false; return }
+            let ctx = PluginRootEffectCtx { slug: "vault", title: "Vault", instance_id: 9, grants: plugin.Grants { secrets: true } }
+            let req_map: Vec<(u64, u64)> = []
+            let (ok, _) = plugin_root_drain_outcome(mut st, host, ctx, mut inst, mut req_map, plugin.host.TurnOutcome { dirty: true, effects: [.SecretsDirty], pending_events: [] }, 1_000, 0)
+            assert !ok
+            inst.close()
+        }
+    }
+}
+
+test "a cache that is not saved is still shared, unlike a secret" {
+    provide { std.sys.Host, AppTest } {
+        provide { StoreSecretsRefused } {
+            let st = test_launcher(ViewMode.Plugin, false)
+            st.home = resolve_store_home("/Users/demo", "/tmp/sb-pst-refused")
+            st.live.plugin.slug = "vault"
+            st.live.plugin.instance_id = 1
+            st.live.plugin.inst = pst_spawn_noop("vault", plugin.host.PluginKv.new(), plugin.host.PluginKv.new())
+            let .Some(widget) = pst_spawn_noop("vault", plugin.host.PluginKv.new(), plugin.host.PluginKv.new()) else { assert false; return }
+            let secrets = plugin.host.PluginKv.new()
+            assert secrets.commit([plugin.StoreOp { key: "k", value: .Some([1u8]) }], .None) == .Ok(1)
+            widget.replace_kv(secrets.clone())
+            widget.replace_secrets(move secrets)
+            let _ = plugin_persist_kv(mut st, "vault", 2, widget, false)
+            assert !plugin_persist_kv(mut st, "vault", 2, widget, true)
+            if st.live.plugin.inst is .Some(view) {
+                assert view.kv_snapshot().len() == 1
+                assert view.secrets_snapshot().len() == 0
+            } else { assert false }
+            widget.close()
+        }
+    }
+}
