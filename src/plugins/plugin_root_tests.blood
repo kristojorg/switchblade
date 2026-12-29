@@ -228,7 +228,7 @@ test "plugin_merge_inline_rows caps per provider, ignores stale query, and gates
     // With a regular row + fallback row: non-fallback inserts before fallback (capped at 5),
     // stale provider is skipped, and fallback_only provider is hidden.
     let rows: Vec<DisplayRow> = [prt_regular_row("Notes"), prt_fallback_row("uuid")]
-    plugin_merge_inline_rows(mut rows, [p_many.clone(), p_stale.clone(), p_fb.clone()], "uuid")
+    plugin_merge_inline_rows(mut rows, [p_many.clone(), p_stale.clone(), p_fb.clone()], "uuid", UsageStore.new(), 0)
     assert rows.len() == 7
     assert rows[0].title == "Notes"
     for i: u64 in 1..6 {
@@ -242,7 +242,7 @@ test "plugin_merge_inline_rows caps per provider, ignores stale query, and gates
 
     // With 0 non-fallback regular rows (only an Ask AI fallback): fallback_only items are appended.
     let fb_only_rows: Vec<DisplayRow> = [prt_fallback_row("uuid")]
-    plugin_merge_inline_rows(mut fb_only_rows, [p_fb.clone()], "uuid")
+    plugin_merge_inline_rows(mut fb_only_rows, [p_fb.clone()], "uuid", UsageStore.new(), 0)
     assert fb_only_rows.len() == 3
     assert fb_only_rows[0].ask_prompt == "uuid"
     assert fb_only_rows[1].plugin_uri == "ext:c/inline" && fb_only_rows[1].plugin_item_id == "fb-0"
@@ -252,7 +252,7 @@ test "plugin_merge_inline_rows caps per provider, ignores stale query, and gates
     let p_two = InlineProvider { uri_key: "ext:d/inline", slug: "d", items: prt_make_items("d", 5), last_query: "uuid" }
     let p_three = InlineProvider { uri_key: "ext:e/inline", slug: "e", items: prt_make_items("e", 5), last_query: "uuid" }
     let cap_rows: Vec<DisplayRow> = []
-    plugin_merge_inline_rows(mut cap_rows, [p_many, p_two, p_three], "uuid")
+    plugin_merge_inline_rows(mut cap_rows, [p_many, p_two, p_three], "uuid", UsageStore.new(), 0)
     assert cap_rows.len() == 10
 
     // Primary action skips destructive; ⌘K menu includes all actions with dispatch targets.

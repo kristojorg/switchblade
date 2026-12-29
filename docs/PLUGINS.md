@@ -105,6 +105,7 @@ notify = true               # attributed footer/HUD toasts
 open = ["https://"]         # allowlisted outbound URL schemes (file:/javascript:/data: always blocked)
 selection = false           # receive selected text on command launch
 sensitive = false           # omit from launch history and frecency
+learn = false               # with `sensitive`: record launches and rank by them anyway
 
 [[commands]]
 name = "top"
@@ -124,8 +125,10 @@ refresh_s = 300             # seconds between refreshes, minimum 60 (default 300
   Root row (while staying toggleable in Settings › Extensions). On non-empty Root queries, Switchblade
   debounces for 120 ms, lazily spawns the plugin with `Trigger.Inline { name }`, sends
   `Event.Query { text, composing: false }`, and merges `View.Inline` items (up to 5 per provider,
-  10 total across up to 8 active providers). Non-`fallback_only` items insert ahead of fallback rows;
-  `fallback_only = true` items append only when there are zero non-fallback regular rows. `Return`
+  10 total across up to 8 active providers). Non-`fallback_only` items rank against every other result
+  by how well the title matches and how often the command's rows were picked; words the title lacks
+  count as keywords, and the plugin's own order stays. `fallback_only = true` items append only when
+  there are zero non-fallback regular rows. `Return`
   runs the first non-destructive action, `⌘K` lists all item actions, and `Tab` applies a non-empty
   `completion`. Inline instances close and zero their memory when the panel hides.
 - **Root widget strip:** Each `[[widgets]]` entry on an enabled `schema = 2` pack is refreshed while

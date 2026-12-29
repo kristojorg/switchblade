@@ -51,6 +51,8 @@ pub struct ExtCapabilities {
     pub network: bool = false
     pub clipboard_write: bool = false
     pub sensitive: bool = false
+    /// Record launches and rank by them even when `sensitive`.
+    pub learn: bool = false
 }
 
 pub struct ExtCommandSpec {

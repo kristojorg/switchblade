@@ -398,6 +398,8 @@ priv fn ext_apply_caps_kv(mut m: ExtManifest, mut seen: ExtV2Seen, key: str, val
             m.caps.sensitive = b
             m.wasm_grants.sensitive = b
         }
+    } else if key == "learn" {
+        if ext_expect_bool(val, line, key, mut diags) is .Some(b) { m.caps.learn = b }
     } else if ext_apply_v2_caps_kv(mut m.wasm_grants, mut seen, key, val, line, mut diags) {
         ()
     } else {

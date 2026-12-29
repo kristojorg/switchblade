@@ -188,6 +188,10 @@ priv fn ext_push_joined(mut buf: std.bytes.Bytes, items: Vec<str>) {
     }
 }
 
+priv fn ext_cli_sensitive_line(caps: ExtCapabilities) -> str {
+    if caps.learn { "  - sensitive: private rows, but recorded in history and frecency\n" } else { "  - sensitive: omit from history and frecency\n" }
+}
+
 /// Format a human-readable permission summary for `switchblade ext install`.
 priv fn ext_format_permissions(m: ExtManifest) -> str {
     let buf = std.bytes.Bytes.with_capacity(512)
@@ -235,7 +239,7 @@ priv fn ext_format_permissions(m: ExtManifest) -> str {
             buf.push_byte('\n')
         }
         if g.selection { any_cap = true; buf.push_str("  - selection: read selected text on launch\n") }
-        if g.sensitive { any_cap = true; buf.push_str("  - sensitive: omit from history and frecency\n") }
+        if g.sensitive { any_cap = true; buf.push_str(ext_cli_sensitive_line(m.caps)) }
         if !any_cap {
             buf.push_str("  - none (fully isolated)\n")
         }
@@ -258,7 +262,7 @@ priv fn ext_format_permissions(m: ExtManifest) -> str {
             }
         }
         if m.caps.sensitive {
-            buf.push_str("  - sensitive: omit from history and frecency\n")
+            buf.push_str(ext_cli_sensitive_line(m.caps))
         }
         if !any_target {
             buf.push_str("  - none\n")

@@ -198,7 +198,7 @@ priv fn ext_build_cmd(
             kws_lower: kw_terms,
             kws_ws: kw_ws,
             cwd: c.cwd.clone(),
-            sensitive: m.caps.sensitive,
+            sensitive: m.caps.sensitive && !m.caps.learn,
             legacy_ids: legs,
         })
 }

@@ -192,6 +192,7 @@ priv fn app_handle_mode_nav(mut st: LauncherState, mut vs: LauncherViewState, ho
                     } else if key == KEY_RETURN && focused_compact(st) && focused_compact_pin_count(st.rows) == 0 {
                         app_expand_focused_root(mut st)
                     } else if key == KEY_RETURN && st.selected < root_visible_count(st) {
+                        app_plugin_inline_settle(mut st, host)
                         let row_i = st.selected
                         if mods.cmd && mods.shift && !mods.alt && !mods.ctrl && row_can_run_as_admin(st.rows[row_i], st.platform) {
                             app_exec_root_action(mut st, mut vs, host, row_i, RowActionKind.RunAsAdmin, now_ns)

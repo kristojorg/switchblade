@@ -229,8 +229,8 @@ priv fn app_plugin_inline_prepare(mut st: LauncherState, now_ns: u64) {
 }
 
 /// Merge fresh inline provider rows into `st.rows`.
-priv fn app_plugin_merge_inline_rows(mut st: LauncherState) {
-    plugin_merge_inline_rows(mut st.rows, st.live.plugin_root.inline_providers, st.query)
+priv fn app_plugin_merge_inline_rows(mut st: LauncherState) needs { std.sys.Clock } {
+    plugin_merge_inline_rows(mut st.rows, st.live.plugin_root.inline_providers, st.query, st.catalog.usage, now_epoch_s())
 }
 
 /// Close and drop all inline provider instances on panel hide, cancelling in-flight HTTP.
@@ -278,6 +278,7 @@ priv fn app_plugin_inline_sync_providers(mut st: LauncherState, host: HostHandle
                 symbol: cmd.symbol.clone(),
                 tint: cmd.tint,
                 grants: pack.wasm_grants.clone(),
+                learns: !cmd.sensitive,
             })
         }
     }
@@ -310,9 +311,13 @@ priv fn plugin_inline_store_view(mut p: InlineProvider, view: plugin.View) {
     }
 }
 
+/// Plugin rows arrive after the others and may go above them. The first row stays selected until the
+/// person moves, as `watch_restore_root_selection` does; after that, the selection follows its row.
 priv fn app_plugin_root_rebuild_preserving_sel(mut st: LauncherState, host: HostHandle) needs { AppServices, std.sys.Clock } {
     if !(st.mode is ViewMode.Root) { return () }
-    let prev: Option<DisplayRow> = if st.selected < st.rows.len() {
+    let prev: Option<DisplayRow> = if st.selected == 0 && !st.overlay.actions.open {
+        .None
+    } else if st.selected < st.rows.len() {
         .Some(st.rows[st.selected].clone())
     } else {
         .None
@@ -451,6 +456,13 @@ priv fn app_plugin_root_tick(mut st: LauncherState, host: HostHandle, now_ns: u6
     }
 }
 
+/// Run a debounced inline query now. Return right after typing runs the row that belongs first, not
+/// the one that was first until the plugins answered.
+priv fn app_plugin_inline_settle(mut st: LauncherState, host: HostHandle) needs { AppServices, std.sys.Clock } {
+    let due = st.live.plugin_root.inline_due_ns
+    if due != 0 && st.selected == 0 { app_plugin_root_tick(mut st, host, due) }
+}
+
 priv fn app_plugin_inline_send_event(
     mut st: LauncherState,
     host: HostHandle,
@@ -512,6 +524,10 @@ priv fn app_plugin_inline_send_action(
 ) needs { AppServices, std.sys.Clock } {
     for i: u64 in 0..st.live.plugin_root.inline_providers.len() {
         if st.live.plugin_root.inline_providers[i].uri_key == uri_key {
+            if st.live.plugin_root.inline_providers[i].learns {
+                UsageStore.record_launch(mut st.catalog.usage, uri_key, st.query, now_epoch_s())
+                save_usage_store(st.home, st.catalog.usage)
+            }
             app_plugin_inline_send_event(mut st, host, i, .Action { id: action_id.clone(), item_id: item_id.clone() }, now_ns, false)
             return ()
         }

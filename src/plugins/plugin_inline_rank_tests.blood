@@ -1,0 +1,145 @@
+/// How inline plugin rows rank in Root search, what picking one teaches, and which row is selected
+/// when they arrive after the rest.
+namespace switchblade
+
+priv const PIR_CMD: str = "ext:cards/find"
+
+priv fn pir_provider(query: str, titles: Vec<str>, learns: bool = true) -> InlineProvider {
+    let items: Vec<plugin.ListItem> = []
+    for title in titles {
+        items.push(plugin.ListItem { id: title.clone(), title: title.clone(), actions: [plugin.Action { id: "copy", title: "Copy" }] })
+    }
+    InlineProvider { uri_key: PIR_CMD, slug: "cards", pack_title: "Cards", command: "find", items, last_query: query.clone(), learns }
+}
+
+/// A file row, scored as `build_root_rows` scores one.
+priv fn pir_file(title: str, query: str, usage: UsageStore, now_s: i64) -> DisplayRow {
+    let low = std.text.lower(title)
+    let ws = compute_word_starts(title)
+    let mr = match_sw_full(title, low, ws, query, true)
+    let key = "file:/$title"
+    let cand = RankCandidate { mr, prior_cb: 350, entry_id: .Some(EntryId { raw: 1 }) }
+    let rc = res_rank_candidate([], usage, key, query, cand, RootQueryContext { now_s, limit: 1 }) ?? RankReceipt {}
+    DisplayRow { kind: DisplayRowKind.Entry, title: title.clone(), subtitle: "", kind_label: "File", copy_text: "", uri_key: key, rank_key: rc.rank_key, receipt: rc }
+}
+
+priv fn pir_web(query: str) -> DisplayRow {
+    DisplayRow { kind: DisplayRowKind.Quicklink, title: "Search Google for \"$query\"", subtitle: "", kind_label: "Search Web", copy_text: "" }
+}
+
+priv fn pir_titles(rows: Vec<DisplayRow>) -> str {
+    let titles: Vec<str> = []
+    for r in rows { titles.push(r.title.clone()) }
+    std.text.join(titles, " | ")
+}
+
+test "inline rows rank by match against files, and stay below pinned answers and above fallbacks" {
+    let none = UsageStore.new()
+    let rows: Vec<DisplayRow> = [pir_file("Acme Inc", "acme", none, 0), pir_file("4 - Acme Inc - Consent.pdf", "acme", none, 0), pir_web("acme")]
+    plugin_merge_inline_rows(mut rows, [pir_provider("acme", ["Acme Debit Number", "Acme Virtual Number"])], "acme", none, 0)
+    assert pir_titles(rows) == "Acme Debit Number | Acme Virtual Number | Acme Inc | 4 - Acme Inc - Consent.pdf | Search Google for \"acme\""
+
+    // An app of that name is the better match
+    let app = pir_file("Acme", "acme", none, 0)
+    let rk = pack_rank_key(3, 3600, 2500, 0, 0)
+    app.kind = DisplayRowKind.App
+    app.rank_key = rk
+    app.receipt = RankReceipt { rank_key: rk, stratum: 3 }
+    let with_app: Vec<DisplayRow> = [app, pir_file("Acme Inc", "acme", none, 0)]
+    plugin_merge_inline_rows(mut with_app, [pir_provider("acme", ["Acme Debit Number"])], "acme", none, 0)
+    assert pir_titles(with_app) == "Acme | Acme Debit Number | Acme Inc"
+
+    // A calculator answer keeps the top row
+    let answer: Vec<DisplayRow> = [row_inline(DisplayRowKind.Calc, "42", "Calculator", "42", InlineRowOptions {}), pir_file("acme.txt", "acme", none, 0)]
+    plugin_merge_inline_rows(mut answer, [pir_provider("acme", ["Acme Debit Number"])], "acme", none, 0)
+    assert pir_titles(answer) == "42 | Acme Debit Number | acme.txt"
+}
+
+test "inline rows keep the plugin's order, also when a later title matches better or none match" {
+    let none = UsageStore.new()
+    let rows: Vec<DisplayRow> = [pir_web("acme")]
+    plugin_merge_inline_rows(mut rows, [pir_provider("acme", ["Debit from Acme", "Unrelated", "Acme"])], "acme", none, 0)
+    assert pir_titles(rows) == "Debit from Acme | Unrelated | Acme | Search Google for \"acme\""
+}
+
+test "picking a file or an inline row moves it up for that search, unless the plugin is private" {
+    let now: i64 = 1_000_000
+    let key = "file:/Acme Inc"
+    let usage = UsageStore.new()
+    for i: i64 in 0..3 { UsageStore.record_launch(mut usage, key, "acme", now + i) }
+    let learned: Vec<DisplayRow> = [pir_file("Acme Inc", "acme", usage, now + 10)]
+    plugin_merge_inline_rows(mut learned, [pir_provider("acme", ["Acme Debit Number"])], "acme", usage, now + 10)
+    assert pir_titles(learned) == "Acme Inc | Acme Debit Number"
+
+    for i: i64 in 20..24 { UsageStore.record_launch(mut usage, PIR_CMD, "acme", now + i) }
+    let relearned: Vec<DisplayRow> = [pir_file("Acme Inc", "acme", usage, now + 30)]
+    plugin_merge_inline_rows(mut relearned, [pir_provider("acme", ["Acme Debit Number"])], "acme", usage, now + 30)
+    assert pir_titles(relearned) == "Acme Debit Number | Acme Inc"
+
+    let unlearned = plugin_ranked_inline_rows(pir_provider("acme", ["Acme Debit Number"], false), "acme", usage, now + 30, 5)
+    assert unlearned[0].receipt.frecency_cb == 0 && unlearned[0].receipt.affinity_cb == 0
+}
+
+test "late inline rows leave the top row selected until the person moves" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        let st = test_launcher(ViewMode.Root, true)
+        st.catalog.quicklinks = builtin_quicklinks()
+        st.query = "acme zebra"
+        app_rebuild_rows(mut st, host)
+        assert st.rows.len() > 1 && plugin_row_is_fallback(st.rows[0])
+        let before = st.rows[1].clone()
+
+        st.live.plugin_root.inline_providers = [pir_provider(st.query, ["Acme Zebra Number", "Acme Zebra Expiry"])]
+        app_plugin_root_rebuild_preserving_sel(mut st, host)
+        assert st.selected == 0 && st.rows[0].title == "Acme Zebra Number"
+
+        // Moved to the second row before the plugin answered: that row stays selected
+        st.live.plugin_root.inline_providers = []
+        app_rebuild_rows(mut st, host)
+        st.selected = 1
+        st.live.plugin_root.inline_providers = [pir_provider(st.query, ["Acme Zebra Number", "Acme Zebra Expiry"])]
+        app_plugin_root_rebuild_preserving_sel(mut st, host)
+        assert st.selected == 3 && root_row_same(st.rows[3], before)
+    }
+}
+
+test "picking an inline row is recorded under its command, unless the plugin is private" {
+    provide { std.sys.Host, AppTest } {
+        let host = HostHandle { raw: 0 }
+        for learns in [true, false] {
+            let st = test_launcher(ViewMode.Root, true)
+            st.catalog.usage = UsageStore.new()
+            st.query = "acme"
+            st.live.plugin_root.inline_providers = [pir_provider("acme", ["Acme Debit Number"], learns)]
+            app_plugin_inline_activate(mut st, host, PIR_CMD, "Acme Debit Number", 1)
+            assert (st.catalog.usage.stats.len() == 1) == learns
+            if learns { assert st.catalog.usage.stats[0].key == PIR_CMD && st.catalog.usage.affs[0].query == "acme" }
+        }
+    }
+}
+
+test "learn = true lets a sensitive plugin be ranked by use and keeps its rows private" {
+    let text = """
+schema = 2
+abi = 1
+slug = "cards"
+title = "Cards"
+wasm = "plugin.wasm"
+
+[capabilities]
+sensitive = true
+learn = true
+
+[[commands]]
+name = "find"
+title = "Cards in Search"
+mode = "inline"
+"""
+    let parsed = parse_ext_manifest(text, true)
+    assert parsed.ok && parsed.diagnostics.len() == 0
+    let reg = ExtRegistry.new()
+    let seen: Map<str, bool> = Map.new()
+    assert ExtRegistry.register_manifest(mut reg, mut seen, parsed.manifest, ExtSourceKind.UserExt, "/x/switchblade.toml", "", "")
+    assert !reg.items[0].sensitive && reg.packs[0].wasm_grants.sensitive
+}

@@ -18,6 +18,8 @@ pub struct InlineProvider {
     pub symbol: str = EXT_DEFAULT_SYMBOL
     pub tint: ExtTint = ExtTint.Accent
     pub grants: plugin.Grants = plugin.Grants {}
+    /// Picking a row is recorded, and ranks this command's rows higher next time.
+    pub learns: bool = true
     pub inst: Option<plugin.host.PluginInstance> = .None
     pub instance_id: u64 = 0
     pub items: Vec<plugin.ListItem> = []
@@ -137,56 +139,81 @@ priv fn plugin_inline_display_row(p: InlineProvider, item: plugin.ListItem) -> D
     }
 }
 
-/// Merge fresh inline plugin items (matching `query`) into `rows`.
-/// Non-`fallback_only` items are inserted before fallback rows; `fallback_only` items are
-/// appended only when `rows` has zero non-fallback regular rows.
-priv fn plugin_merge_inline_rows(mut rows: Vec<DisplayRow>, providers: Vec<InlineProvider>, query: str) {
-    if std.text.trim(query).len() == 0 || providers.len() == 0 { return () }
-    let regular_count: u64 = 0
-    let first_fb: u64 = rows.len()
-    for i: u64 in 0..rows.len() {
-        if plugin_row_is_fallback(rows[i]) {
-            if first_fb == rows.len() { first_fb = i }
-        } else {
-            regular_count = regular_count + 1
+/// One provider's rows for `query`, scored as its extension commands are, so they compete with every
+/// other result. What the person picked before counts for the command, not for single items.
+///
+/// The host does not know why a plugin returned an item, so a word missing from the title scores as
+/// one of the item's keywords. The plugin's own order stays: no row ranks below a later one.
+priv fn plugin_ranked_inline_rows(p: InlineProvider, query: str, usage: UsageStore, now_s: i64, max: u64) -> Vec<DisplayRow> {
+    let q_low = std.text.lower(std.text.trim(query))
+    let terms = split_query_terms(q_low)
+    let word_starts: Vec<u64> = []
+    for _ in terms { word_starts.push(1) }
+    let out: Vec<DisplayRow> = []
+    for i: u64 in 0..std.num.min(std.num.min(p.items.len(), PLUGIN_INLINE_MAX_PER_PROVIDER), max) {
+        let row = plugin_inline_display_row(p, p.items[i])
+        let cand = RankCandidate {
+            mr: res_score_titled_keywords(row.title, std.text.lower(row.title), compute_word_starts(row.title), terms, word_starts, terms),
+            prior_cb: 1145,
+            tie: 46000,
+            sensitive: !p.learns,
         }
+        if res_rank_candidate([], usage, p.uri_key, q_low, cand, RootQueryContext { now_s, limit: 1 }) is .Some(rc) {
+            row.rank_key = rc.rank_key
+            row.hl_mask64 = rc.hl_mask64
+            row.receipt = rc
+        }
+        out.push(move row)
     }
-    let normal_rows: Vec<DisplayRow> = []
-    let fb_rows: Vec<DisplayRow> = []
+    let best: u64 = 0
+    for back: u64 in 0..out.len() {
+        let i = out.len() - 1 - back
+        best = std.num.max(best, out[i].rank_key)
+        out[i].rank_key = best
+    }
+    out
+}
+
+/// Where a row with `rank_key` goes: below pinned answers and every result that ranks as high, and
+/// above the fallbacks.
+@budget(max_heap_allocs: 0)
+priv fn plugin_inline_slot(rows: Vec<DisplayRow>, rank_key: u64) -> u64 {
+    let end: u64 = 0
+    let pinned: u64 = 0
+    while end < rows.len() && !plugin_row_is_fallback(rows[end]) {
+        end = end + 1
+        let stratum = rows[end - 1].receipt.stratum
+        if stratum < 2 || stratum > 6 { pinned = end }
+    }
+    for i: u64 in pinned..end {
+        if rows[i].rank_key < rank_key { return i }
+    }
+    end
+}
+
+/// Merge fresh inline plugin items (matching `query`) into `rows`.
+/// Non-`fallback_only` items go where their rank puts them. `fallback_only` items are appended only
+/// when `rows` has zero non-fallback regular rows.
+priv fn plugin_merge_inline_rows(mut rows: Vec<DisplayRow>, providers: Vec<InlineProvider>, query: str, usage: UsageStore, now_s: i64) {
+    if std.text.trim(query).len() == 0 || providers.len() == 0 { return () }
+    let only_fallbacks = !rows.any(|r: DisplayRow| -> bool { !plugin_row_is_fallback(r) })
     let total: u64 = 0
     for p in providers {
-        if total >= PLUGIN_INLINE_MAX_TOTAL { break () }
-        if p.trapped || p.fallback_only || p.last_query != query || p.items.len() == 0 { continue }
-        let limit = std.num.min(p.items.len(), PLUGIN_INLINE_MAX_PER_PROVIDER)
-        for j: u64 in 0..limit {
-            if total >= PLUGIN_INLINE_MAX_TOTAL { break () }
-            normal_rows.push(plugin_inline_display_row(p, p.items[j]))
+        if p.trapped || p.fallback_only || p.last_query != query { continue }
+        for row in plugin_ranked_inline_rows(p, query, usage, now_s, PLUGIN_INLINE_MAX_TOTAL - total) {
+            let _ = (try rows.insert(plugin_inline_slot(rows, row.rank_key), row.clone())).ok()
             total = total + 1
         }
     }
-    if regular_count == 0 {
-        for p in providers {
-            if total >= PLUGIN_INLINE_MAX_TOTAL { break () }
-            if p.trapped || !p.fallback_only || p.last_query != query || p.items.len() == 0 { continue }
-            let limit = std.num.min(p.items.len(), PLUGIN_INLINE_MAX_PER_PROVIDER)
-            for j: u64 in 0..limit {
-                if total >= PLUGIN_INLINE_MAX_TOTAL { break () }
-                fb_rows.push(plugin_inline_display_row(p, p.items[j]))
-                total = total + 1
-            }
+    if !only_fallbacks { return () }
+    for p in providers {
+        if p.trapped || !p.fallback_only || p.last_query != query { continue }
+        for i: u64 in 0..std.num.min(p.items.len(), PLUGIN_INLINE_MAX_PER_PROVIDER) {
+            if total >= PLUGIN_INLINE_MAX_TOTAL { return () }
+            rows.push(plugin_inline_display_row(p, p.items[i]))
+            total = total + 1
         }
     }
-    if normal_rows.len() == 0 && fb_rows.len() == 0 { return () }
-    let out: Vec<DisplayRow> = Vec.with_capacity<DisplayRow>(rows.len() + normal_rows.len() + fb_rows.len())
-    for i: u64 in 0..first_fb {
-        out.push(rows[i].clone())
-    }
-    out.append_move(move normal_rows)
-    for i: u64 in first_fb..rows.len() {
-        out.push(rows[i].clone())
-    }
-    out.append_move(move fb_rows)
-    rows = move out
 }
 
 priv fn plugin_inline_find_item(pr: PluginRootState, uri_key: str, item_id: str) -> Option<plugin.ListItem> {
